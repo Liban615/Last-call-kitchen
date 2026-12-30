@@ -1,0 +1,169 @@
+ <!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Last Call Kitchen</title>
+<link href="https://fonts.googleapis.com/css2?family=Lobster&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; background: #f6dc6b; color: #222; font: 17px "Courier New", monospace; }
+  main { max-width: 440px; margin: auto; padding: 24px; }
+  form, li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type=text] { flex: 1; min-width: 0; padding: 12px; border: 2px solid #222; font: inherit; }
+  button { min-height: 44px; padding: 0 16px; border: 0; background: #222; color: #fff; font: inherit; cursor: pointer; }
+  ul { list-style: none; padding: 0; }
+  li { border-bottom: 1px dashed #777; padding: 6px 0; }
+  li span { flex: 1; }
+  #pick { width: 100%; background: #b3261e; font-size: 22px; min-height: 60px; }
+  #ticket { background: #fff; border-top: 6px double #222; padding: 4px 20px; margin-top: 16px; }
+  h1 { font-family: Lobster, cursive;, text-align: center; font-size: 48px; margin-top: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Last Call Kitchen</h1>
+
+  <form id="form">
+    <input type="text" id="name" aria-label="Ingredient" placeholder="Add an ingredient" required>
+    <input type="date" id="date" aria-label="Expiry date (optional)">
+    <button>Add</button>
+  </form>
+
+  <p id="note" role="status"></p>
+  <ul id="list"></ul>
+  <button id="pick">Call my order</button>
+  <div id="ticket" aria-live="polite" hidden></div>
+</main>
+
+<script>
+// 1. The recipes. Add your own here (use lowercase ingredient names).
+const recipes = [
+  { name: "Spinach feta omelette", needs: ["eggs", "spinach", "feta", "butter"], how: "Wilt spinach in butter, add beaten eggs, top with feta." },
+  { name: "Fried rice", needs: ["rice", "eggs", "onion", "soy sauce"], how: "Fry onion, add cooked rice, then egg and soy sauce." },
+  { name: "Tomato pasta", needs: ["pasta", "tomatoes", "garlic", "olive oil"], how: "Cook garlic and tomatoes in oil, toss with boiled pasta." },
+  { name: "Banana pancakes", needs: ["bananas", "eggs", "flour", "milk"], how: "Mash, mix and fry small pancakes." },
+  { name: "Grilled cheese", needs: ["bread", "cheese", "butter"], how: "Butter the bread, fill with cheese, fry both sides." },
+  { name: "Potato soup", needs: ["potatoes", "onion", "milk", "butter"], how: "Soften onion, boil with potatoes, mash and add milk." },
+  { name: "Veggie stir-fry", needs: ["carrots", "bell pepper", "onion", "soy sauce"], how: "Fry the vegetables on high heat, add soy sauce." },
+  { name: "Yogurt parfait", needs: ["yogurt", "berries", "oats"], how: "Layer in a glass and eat." },
+  { name: "French toast", needs: ["bread", "eggs", "milk", "butter"], how: "Dip bread in egg and milk, fry in butter." },
+  { name: "Chicken wraps", needs: ["tortillas", "chicken", "lettuce", "tomatoes"], how: "Fill tortillas with cooked chicken and veggies." },
+  { name: "Avocado toast", needs: ["bread", "avocado", "salt", "pepper"], how: "Toast the bread, mash avocado on top, season with salt and pepper." },
+  { name: "Pasta salad", needs: ["pasta", "tomatoes", "cucumber", "olive oil"], how: "Cook pasta, mix with chopped tomatoes and cucumber, drizzle with olive oil." },
+];
+
+const $ = id => document.getElementById(id);
+
+// 2. Load saved ingredients (or start with an empty list).
+let items = [];
+try { items = JSON.parse(localStorage.getItem("fridge")) || []; } catch (e) {}
+let lastPick = "";
+
+function ingredientsChanged() {
+  try { localStorage.setItem("fridge", JSON.stringify(items)); } catch (e) {}
+  // Only refresh a ticket once the user has asked for a recipe.
+  if (!$("ticket").hidden) showRecipe();
+}
+
+// 3. Draw the ingredient list on the screen.
+function render() {
+  $("list").replaceChildren(...items.map((item, i) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = item.date ? item.name + " - use by " + item.date + "" : item.name;
+
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.setAttribute("aria-label", item.name + " expiring");
+    box.checked = item.expiring;
+    box.onchange = () => { item.expiring = box.checked; ingredientsChanged(); };
+    label.append(box, " expiring");
+
+    const remove = document.createElement("button");
+    remove.textContent = "×";
+    remove.ariaLabel = "Remove " + item.name;
+    remove.onclick = () => { items.splice(i, 1); ingredientsChanged(); render(); };
+
+    li.append(name, label, remove);
+    return li;
+  }));
+}
+
+// 4. Add an ingredient.
+$("form").onsubmit = event => {
+  event.preventDefault();
+  const name = $("name").value.trim().toLowerCase();
+  const exists = items.some(item => item.name === name);
+  $("note").textContent = exists ? name + " is already on your list." : "";
+  if (name && !items.some(item => item.name === name)) {
+    items.push({ name, expiring: false, date: $("date").value });
+    ingredientsChanged();
+    render();
+  }
+  $("form").reset();
+};
+
+// 5. Match common names without changing what the user saved.
+// Left side: what you might type. Right side: what the recipes call it.
+const aliases = { "cooked rice": "rice", "white rice": "rice", "brown rice": "rice", "cooked brown rice": "rice",
+  "basmati rice": "rice", "jasmine rice": "rice",
+  "egg": "eggs", "tomato": "tomatoes", "banana": "bananas", "potato": "potatoes",
+  "carrot": "carrots", "onions": "onion", "berry": "berries", "tortilla": "tortillas",
+  "spaghetti":"pasta",
+};
+
+function recipeIngredient(item) {
+  const name = item.name.toLowerCase().replace(/[.,]+$/, "").replace(/\s+/g, " ").trim();
+  return aliases[name] || name;
+}
+
+// A button press can switch recipes. An edit keeps the current recipe if it still wins.
+$("pick").onclick = () => showRecipe(true);
+
+function daysLeft(item) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((new Date(item.date + "T00:00") - today) / 86400000);
+}
+
+function showRecipe(chooseAgain = false) {
+  const available = new Set(items.map(recipeIngredient));
+  const expiring = new Set(items.filter(item => item.expiring || (daysLeft(item) >= 0 && daysLeft(item) <= 30)).map(recipeIngredient));
+  const score = recipe => recipe.needs.reduce((total, need) => {
+    if (expiring.has(need)) return total + 5;
+    if (available.has(need)) return total + 1;
+    return total;
+  }, 0);
+
+  const options = recipes.filter(r => score(r) > 0);
+  const ticket = $("ticket");
+  ticket.hidden = false;
+
+  if (!options.length) {
+    ticket.innerHTML = "<p>No match yet. Try adding eggs, rice or bread.</p>";
+    return;
+  }
+
+  // Only skip the last recipe when another recipe ties for first place.
+  const best = Math.max(...options.map(score));
+  let top = options.filter(r => score(r) === best);
+  const current = top.find(r => r.name === lastPick);
+  if (current && top.length > 1) {
+    top = chooseAgain ? top.filter(r => r !== current) : [current];
+  }
+  const recipe = top[Math.floor(Math.random() * top.length)];
+  lastPick = recipe.name;
+
+  const has = recipe.needs.filter(n => available.has(n));
+  const missing = recipe.needs.filter(n => !has.includes(n));
+  ticket.innerHTML = `<h2>${recipe.name}</h2>
+    <p><b>You have:</b> ${has.join(", ")}</p>
+    <p><b>Missing:</b> ${missing.join(", ") || "nothing!"}</p>
+    <p>${recipe.how}</p>`;
+}
+
+render();
+</script>
+</body>
+</html>
